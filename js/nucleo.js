@@ -5,7 +5,7 @@
 
 
 /* ---------- Utilitários ---------- */
-const APP = { nome: 'Família Power', versao: '1.16', desenvolvedora: 'Inovação Labs' };
+const APP = { nome: 'Família Power', versao: '1.17', desenvolvedora: 'Inovação Labs' };
 
 const $ = (sel, raiz = document) => raiz.querySelector(sel);
 const $$ = (sel, raiz = document) => [...raiz.querySelectorAll(sel)];
@@ -163,6 +163,12 @@ const Modelo = {
       aviso: this.hora(o.aviso),
       obs: texto(o.obs, 1000),
       recorrencia: o.recorrencia in this.RECORRENCIAS ? o.recorrencia : 'nao',
+      /* Toda semana: dias escolhidos (0 = domingo … 6 = sábado). Vazio = o dia da semana da data. */
+      dias: o.recorrencia === 'semanal' && Array.isArray(o.dias) ? [...new Set(o.dias.filter((n) => Number.isInteger(n) && n >= 0 && n <= 6))].sort() : [],
+      /* Repetir até (data final, opcional). */
+      ate: o.recorrencia in this.RECORRENCIAS && o.recorrencia !== 'nao' && Datas.valida(o.ate) && o.ate >= o.data ? o.ate : '',
+      /* Período: quantos dias seguidos cada repetição dura (1 = só o dia). */
+      duracao: Number.isInteger(o.duracao) && o.duracao > 1 && o.duracao <= 31 ? o.duracao : 1,
       valor: Number.isInteger(o.valor) && o.valor > 0 ? o.valor : null,
       categoria: texto(o.categoria, 40),
       feitos: this.datas(o.feitos),
@@ -325,7 +331,9 @@ const Store = {
     }
   },
   /* Marca quando um registro mudou: é o que decide a versão mais nova ao sincronizar. */
-  tocar(item) { item.atualizado = Date.now(); if (Perfil.nome) item.por = Perfil.nome; },
+  /* Sempre maior que a versão anterior, mesmo se o relógio deste celular estiver atrasado
+     em relação ao celular que editou por último (senão a marcação perde na sincronização). */
+  tocar(item) { item.atualizado = Math.max(Date.now(), (item.atualizado || 0) + 1); if (Perfil.nome) item.por = Perfil.nome; },
   gravar(colecao, item) {
     this.tocar(item);
     const lista = this.dados[colecao];

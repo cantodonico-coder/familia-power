@@ -80,13 +80,21 @@ const Sync = {
   },
 
   async ler() {
-    const r = await this.api(`/contents/${this.ARQUIVO}`);
+    /* "t=" evita que o GitHub devolva uma cópia antiga do arquivo (cache de até 60 s). */
+    const r = await this.api(`/contents/${this.ARQUIVO}?t=${Date.now()}`);
     if (r.status === 401) { this.tokenVencido = true; throw new Error('O token do GitHub venceu ou foi apagado. Troque em ⚙ → Trocar token.'); }
     this.tokenVencido = false;
     if (r.status === 404) return { dados: null, sha: null };
     if (!r.ok) throw new Error(`Leitura falhou (${r.status})`);
     const j = await r.json();
-    const dados = Modelo.pacote(JSON.parse(b64dec(j.content)));
+    /* Acima de 1 MB o GitHub não manda o conteúdo aqui: busca pelo blob. */
+    let conteudo = j.content;
+    if (!conteudo || j.encoding === 'none') {
+      const rb = await this.api(`/git/blobs/${j.sha}`);
+      if (!rb.ok) throw new Error(`Leitura falhou (${rb.status})`);
+      conteudo = (await rb.json()).content;
+    }
+    const dados = Modelo.pacote(JSON.parse(b64dec(conteudo)));
     if (!dados) throw new Error('O arquivo da família está em formato inesperado.');
     return { dados, sha: j.sha };
   },
@@ -111,7 +119,9 @@ const Sync = {
     this.status('sincronizando');
     let ok = false;
     try {
-      for (let tentativa = 0; tentativa < 3 && !ok; tentativa++) {
+      for (let tentativa = 0; tentativa < 4 && !ok; tentativa++) {
+        /* Conflito com outro celular: espera um pouco antes de tentar de novo. */
+        if (tentativa) await new Promise((r) => setTimeout(r, 800 * tentativa + Math.random() * 600));
         const { dados: remoto, sha } = await this.ler();
         const base = remoto || { eventos: [], lancamentos: [], compras: [], cardapio: [], pratos: [], fixas: [], dispositivos: [], removidos: {} };
         const mesclado = Mescla.juntar(Store.dados, base);

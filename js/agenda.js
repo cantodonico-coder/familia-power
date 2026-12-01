@@ -9,10 +9,34 @@
 const Agenda = {
   /* Datas em que o evento ocorre dentro de [de, ate]. */
   ocorrencias(ev, de, ate) {
+    /* Período: cada repetição dura N dias seguidos (ex.: todo mês do dia 10 ao 13). */
+    const dur = ev.duracao > 1 ? ev.duracao : 1;
+    if (dur === 1) return this.inicios(ev, de, ate);
+    const saida = new Set();
+    for (const ini of this.inicios({ ...ev, excecoes: [] }, Datas.somar(de, -(dur - 1)), ate)) {
+      for (let k = 0; k < dur; k++) {
+        const d = Datas.somar(ini, k);
+        if (d >= de && d <= ate && !ev.excecoes.includes(d)) saida.add(d);
+      }
+    }
+    return [...saida].sort();
+  },
+
+  /* Dias em que cada repetição começa, dentro de [de, ate]. */
+  inicios(ev, de, ate) {
     const saida = [];
+    if (ev.recorrencia !== 'nao' && ev.ate && ev.ate < ate) ate = ev.ate; /* repetir até */
     const add = (d) => { if (d >= de && d <= ate && !ev.excecoes.includes(d)) saida.push(d); };
     if (ev.recorrencia === 'nao') { add(ev.data); return saida; }
     if (ev.data > ate) return saida;
+
+    /* Toda semana em vários dias (ex.: seg, qua e sex). */
+    if (ev.recorrencia === 'semanal' && ev.dias && ev.dias.length) {
+      for (let d = ev.data > de ? ev.data : de; d <= ate; d = Datas.somar(d, 1)) {
+        if (ev.dias.includes(Datas.parse(d).getDay())) add(d);
+      }
+      return saida;
+    }
 
     if (ev.recorrencia === 'diaria' || ev.recorrencia === 'semanal') {
       const passo = ev.recorrencia === 'diaria' ? 1 : 7;
@@ -215,7 +239,7 @@ const AgendaUI = {
     const proximos = Agenda.listar(hoje, Datas.somar(hoje, this.DIAS_LISTA), f);
     if (!proximos.some((o) => o.data === hoje)) html += this.grupo(hoje, [], 'Nada marcado para hoje.');
     html += this.agrupar(proximos);
-    html += `<p class="rodape-nota">Próximos ${this.DIAS_LISTA} dias. Para ver além, use Mês.</p>`;
+    html += `<p class="rodape-nota">Próximos ${this.DIAS_LISTA} dias. Para ver além, use Mês.<br>Segure um compromisso para mudar de dia ou excluir.</p>`;
     this.el.innerHTML = html;
   },
 
@@ -264,6 +288,16 @@ const AgendaUI = {
     this.el.innerHTML = this.navegador(Datas.mesAno(primeiro), 'Mês anterior', 'Próximo mês') +
       `<div class="cal">${grade}<div class="balao" hidden></div></div>` +
       this.grupo(ui.diaSel, itens.filter((o) => o.data === ui.diaSel), 'Nada marcado.');
+  },
+
+  /* Se um filtro esconderia o compromisso, desliga os filtros. Retorna true se desligou. */
+  mostrar(ev) {
+    const escondido = (ui.pessoa && ev.responsavel !== ui.pessoa) || ui.status === 'concluidos' || !!ui.busca.trim();
+    if (!escondido) return false;
+    ui.pessoa = ''; ui.status = 'todos'; ui.busca = '';
+    const b = $('#busca'); if (b) b.value = '';
+    Prefs.salvar();
+    return true;
   },
 
   abrirItem(id, data) {
@@ -335,6 +369,7 @@ const AgendaUI = {
     });
 
     this.el.addEventListener('click', (e) => {
+      if (Date.now() - this.segurouEm < 800) return; /* soltou o dedo depois de segurar: não abre o formulário */
       const nav = e.target.closest('[data-nav]');
       if (nav) return this.navegar(Number(nav.dataset.nav));
       const dia = e.target.closest('[data-dia]');
@@ -354,6 +389,32 @@ const AgendaUI = {
         return $(`.ev[data-id="${CSS.escape(id)}"][data-data="${data}"]`, this.el)?.classList.add('pulso');
       }
       this.abrirItem(ev.dataset.id, ev.dataset.data);
+    });
+
+    /* Segurar o dedo (ou botão direito no PC) num compromisso abre o menu rápido. */
+    this.segurouEm = 0;
+    let toque = null;
+    const cancelar = () => { if (toque) { clearTimeout(toque.timer); toque = null; } };
+    this.el.addEventListener('pointerdown', (e) => {
+      const ev = e.target.closest('.ev');
+      if (!ev || e.target.closest('.check') || e.button > 0) return;
+      cancelar();
+      toque = { x: e.clientX, y: e.clientY, timer: setTimeout(() => {
+        toque = null;
+        this.segurouEm = Date.now();
+        if (navigator.vibrate) navigator.vibrate(25);
+        MenuEvento.abrir(ev.dataset.id, ev.dataset.data);
+      }, 500) };
+    });
+    this.el.addEventListener('pointermove', (e) => { if (toque && Math.hypot(e.clientX - toque.x, e.clientY - toque.y) > 10) cancelar(); });
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach((t) => this.el.addEventListener(t, cancelar));
+    this.el.addEventListener('contextmenu', (e) => {
+      const ev = e.target.closest('.ev');
+      if (!ev) return;
+      e.preventDefault();
+      if (Date.now() - this.segurouEm < 800) return; /* já aberto pelo toque longo */
+      cancelar();
+      MenuEvento.abrir(ev.dataset.id, ev.dataset.data);
     });
 
     this.escolhidoEm = 0;
@@ -385,6 +446,7 @@ const EventoForm = {
     const d = ev || { titulo: '', data: dataOcorrencia || Datas.hoje(), hora: '', responsavel: '', local: '', aviso: '', obs: '', recorrencia: 'nao' };
     const oc = ev ? dataOcorrencia || ev.data : null;
     const repete = ev && ev.recorrencia !== 'nao';
+    const diasIni = d.dias && d.dias.length ? d.dias : [Datas.parse(d.data).getDay()];
     const opcoesRec = Object.entries(Modelo.RECORRENCIAS).map(([v, r]) => `<option value="${v}"${d.recorrencia === v ? ' selected' : ''}>${r}</option>`).join('');
 
     const corpo = `<form class="form" novalidate>
@@ -403,6 +465,17 @@ const EventoForm = {
         ${UI.campo('Avisar às', `<input type="time" name="aviso" value="${d.aviso}">`)}
         ${UI.campo('Repetir', `<select name="recorrencia">${opcoesRec}</select>`)}
       </div>
+      ${UI.campo('Dura quantos dias', `<input type="number" name="duracao" min="1" max="31" inputmode="numeric" value="${d.duracao || 1}"><small class="dura-txt"></small>`)}
+      <div class="campo campo-dias" ${d.recorrencia === 'semanal' ? '' : 'hidden'}><span>Dias da semana</span>
+        <div class="dias-sem">${['D', 'S', 'T', 'Q', 'Q', 'S', 'S'].map((l, i) => `<button type="button" class="chip" data-dia-sem="${i}" aria-pressed="${diasIni.includes(i)}" aria-label="${Datas.SEMANA[i]}">${l}</button>`).join('')}</div>
+      </div>
+      <div class="campo-ate" ${d.recorrencia === 'nao' ? 'hidden' : ''}>
+        ${UI.campo('Repetir até (opcional)', `<input type="date" name="ate" value="${d.ate || ''}"><small>Depois dessa data para de repetir.</small>`)}
+      </div>
+      ${ev ? '' : `<div class="campo campo-outras" ${d.recorrencia === 'nao' ? '' : 'hidden'}><span>Também em outras datas (opcional)</span>
+        <div class="outras-linha"><input type="date" name="outra" aria-label="Outra data"><button type="button" class="btn" data-acao="add-data">Adicionar</button></div>
+        <div class="dias-sem outras-lista"></div>
+      </div>`}
       <div class="duas">
         ${UI.campo('Valor (gasto)', `<input name="valor" value="${Dinheiro.campo(d.valor)}" inputmode="decimal" placeholder="Opcional" autocomplete="off">`)}
         ${UI.campo('Categoria', `<input name="categoria" value="${esc(d.categoria || '')}" list="dl-categorias" placeholder="Opcional" maxlength="40" autocomplete="off">`)}
@@ -423,9 +496,58 @@ const EventoForm = {
     const form = $('form', folha);
     if (!ev) setTimeout(() => form.titulo.focus(), 300);
 
+    /* Mostra só os campos que valem para o tipo de repetição escolhido. */
+    form.outras = [];
+    const ajustar = () => {
+      const rec = form.recorrencia.value;
+      $('.campo-dias', form).hidden = rec !== 'semanal';
+      $('.campo-ate', form).hidden = rec === 'nao';
+      const outras = $('.campo-outras', form);
+      if (outras) outras.hidden = rec !== 'nao';
+    };
+    form.recorrencia.addEventListener('change', ajustar);
+    /* "Dura N dias": mostra o período por extenso (ex.: do dia 10 ao 13). */
+    const duraTxt = () => {
+      const n = Math.min(31, Math.max(1, Math.round(Number(form.duracao.value) || 1)));
+      const ini = form.data.value;
+      $('.dura-txt', form).textContent = n > 1 && Datas.valida(ini)
+        ? `${Datas.br(ini).slice(0, 5)} a ${Datas.br(Datas.somar(ini, n - 1)).slice(0, 5)}${form.recorrencia.value === 'mensal' ? ', todo mês' : ''}`
+        : 'Só o dia escolhido. Ex.: 4 = quatro dias seguidos.';
+    };
+    ['input', 'change'].forEach((t) => { form.duracao.addEventListener(t, duraTxt); form.data.addEventListener(t, duraTxt); form.recorrencia.addEventListener(t, duraTxt); });
+    duraTxt();
+    /* Trocou a data e só o dia antigo estava marcado: acompanha o novo dia da semana. */
+    let diaAnt = Datas.valida(form.data.value) ? Datas.parse(form.data.value).getDay() : -1;
+    form.data.addEventListener('change', () => {
+      if (!Datas.valida(form.data.value)) return;
+      const novoDia = Datas.parse(form.data.value).getDay();
+      const marcados = $$('[data-dia-sem][aria-pressed="true"]', form);
+      if (marcados.length === 1 && Number(marcados[0].dataset.diaSem) === diaAnt) {
+        marcados[0].setAttribute('aria-pressed', 'false');
+        $(`[data-dia-sem="${novoDia}"]`, form).setAttribute('aria-pressed', 'true');
+      }
+      diaAnt = novoDia;
+    });
+    const desenharOutras = () => {
+      const lista = $('.outras-lista', form);
+      if (lista) lista.innerHTML = form.outras.map((x) => `<button type="button" class="chip" data-rem="${x}" aria-label="Tirar ${Datas.br(x)}">${Datas.curto(x)} ✕</button>`).join('');
+    };
+
     form.addEventListener('submit', (e) => { e.preventDefault(); this.salvar(form, ev, oc); });
     form.addEventListener('click', (e) => {
+      const dia = e.target.closest('[data-dia-sem]');
+      if (dia) return dia.setAttribute('aria-pressed', String(dia.getAttribute('aria-pressed') !== 'true'));
+      const rem = e.target.closest('[data-rem]');
+      if (rem) { form.outras = form.outras.filter((x) => x !== rem.dataset.rem); return desenharOutras(); }
       const acao = e.target.closest('[data-acao]')?.dataset.acao;
+      if (acao === 'add-data') {
+        const v = form.outra.value;
+        if (!Datas.valida(v)) return UI.toast('Escolha a data para adicionar.');
+        if (v === form.data.value || form.outras.includes(v)) return UI.toast('Essa data já está no cadastro.');
+        form.outras = [...form.outras, v].sort();
+        form.outra.value = '';
+        return desenharOutras();
+      }
       if (acao === 'cancelar') UI.fechar();
       if (acao === 'excluir') this.excluir(ev, oc);
       if (acao === 'whats') WhatsApp.enviar(this.coletar(form, ev), oc);
@@ -444,13 +566,27 @@ const EventoForm = {
       local: form.local.value,
       aviso: form.aviso.value,
       recorrencia: form.recorrencia.value,
+      dias: this.diasMarcados(form),
+      ate: form.ate.value,
+      duracao: Math.round(Number(form.duracao.value)) || 1,
       obs: form.obs.value,
       valor: Dinheiro.parse(form.valor.value) || null,
       categoria: form.categoria.value,
     });
   },
 
+  /* Dias marcados. Só o dia da própria data = semanal simples (lista vazia). */
+  diasMarcados(form) {
+    if (form.recorrencia.value !== 'semanal') return [];
+    const dias = $$('[data-dia-sem][aria-pressed="true"]', form).map((b) => Number(b.dataset.diaSem));
+    const proprio = Datas.valida(form.data.value) ? Datas.parse(form.data.value).getDay() : -1;
+    return dias.length === 1 && dias[0] === proprio ? [] : dias;
+  },
+
   async salvar(form, ev, oc) {
+    /* A sincronização pode ter trazido uma versão mais nova enquanto o formulário estava aberto
+       (ex.: o outro celular marcou como feito). Parte sempre da versão atual. */
+    if (ev) ev = Store.evento(ev.id) || ev;
     const novo = this.coletar(form, ev);
     $$('.campo', form).forEach((c) => c.classList.remove('erro'));
     if (!novo) {
@@ -464,10 +600,19 @@ const EventoForm = {
       novo.feitos = novo.feitos.filter((d) => d !== oc);
       if (form.feito.checked) novo.feitos.push(oc);
     }
+    if (form.ate.value && novo.recorrencia !== 'nao' && !novo.ate) {
+      form.ate.closest('.campo').classList.add('erro');
+      return UI.toast('“Repetir até” precisa ser depois do início.');
+    }
     if (!Store.gravar('eventos', novo)) return;
+    /* Outras datas: cada uma vira um compromisso igual, no seu dia. */
+    const outras = !ev && novo.recorrencia === 'nao' ? form.outras || [] : [];
+    for (const data of outras) Store.gravar('eventos', { ...novo, id: uid(), data, feitos: [], excecoes: [] });
+    const escondido = AgendaUI.mostrar(novo);
     await UI.fechar();
     AgendaUI.render();
-    UI.toast('Compromisso salvo');
+    const qtd = outras.length ? `${outras.length + 1} compromissos salvos` : 'Compromisso salvo';
+    UI.toast(escondido ? `${qtd} · filtros desligados para mostrar` : qtd);
     if (novo.aviso) Lembretes.pedirPermissao();
   },
 
@@ -520,10 +665,15 @@ const Calendario = {
       const fimHM = fim >= 1440 ? '2359' : Datas.pad(Math.floor(fim / 60)) + Datas.pad(fim % 60);
       linhas.push(`DTSTART:${dia}T${ev.hora.replace(':', '')}00`, `DTEND:${dia}T${fimHM}00`);
     } else {
-      linhas.push(`DTSTART;VALUE=DATE:${dia}`, `DTEND;VALUE=DATE:${Datas.somar(inicio, 1).replace(/-/g, '')}`);
+      linhas.push(`DTSTART;VALUE=DATE:${dia}`, `DTEND;VALUE=DATE:${Datas.somar(inicio, ev.duracao > 1 ? ev.duracao : 1).replace(/-/g, '')}`);
     }
     const freq = { diaria: 'DAILY', semanal: 'WEEKLY', mensal: 'MONTHLY', anual: 'YEARLY' }[ev.recorrencia];
-    if (freq) linhas.push(`RRULE:FREQ=${freq}`);
+    if (freq) {
+      let regra = `RRULE:FREQ=${freq}`;
+      if (freq === 'WEEKLY' && ev.dias && ev.dias.length) regra += `;BYDAY=${ev.dias.map((n) => ['SU', 'MO', 'TU', 'WE', 'TH', 'FR', 'SA'][n]).join(',')}`;
+      if (ev.ate) regra += `;UNTIL=${ev.ate.replace(/-/g, '')}T235959`;
+      linhas.push(regra);
+    }
     linhas.push(`SUMMARY:${this.escapar(ev.titulo)}`);
     if (ev.local) linhas.push(`LOCATION:${this.escapar(ev.local)}`);
     const desc = [ev.responsavel, ev.obs].filter(Boolean).join('\n');
@@ -591,5 +741,90 @@ const Lembretes = {
     this.verificar();
     setInterval(() => this.verificar(), 30000);
     document.addEventListener('visibilitychange', () => { if (!document.hidden) this.verificar(); });
+  },
+};
+
+/* ---------- Menu rápido (segurar o compromisso): mudar de dia e excluir ---------- */
+const MenuEvento = {
+  async abrir(id, data) {
+    if (id.startsWith('conta:')) return AgendaUI.abrirItem(id, data);
+    const ev = Store.evento(id);
+    if (!ev) return;
+    const seguinte = Datas.somar(data, 1);
+    const r = await UI.escolher({
+      titulo: ev.titulo,
+      mensagem: `${esc(Datas.rotuloDia(data))}${ev.hora ? ` · ${ev.hora}` : ''}`,
+      opcoes: [
+        { id: 'seguinte', rotulo: `Passar para o dia seguinte (${Datas.curto(seguinte)})` },
+        { id: 'dia', rotulo: 'Mudar de dia…' },
+        { id: 'editar', rotulo: 'Editar' },
+        { id: 'excluir', rotulo: 'Excluir', estilo: 'perigo' },
+      ],
+    });
+    if (r === 'seguinte') return this.mover(id, data, seguinte);
+    if (r === 'dia') return this.escolherDia(id, data);
+    if (r === 'editar') return EventoForm.abrir(id, data);
+    if (r === 'excluir') { const atual = Store.evento(id); if (atual) EventoForm.excluir(atual, data); }
+  },
+
+  escolherDia(id, data) {
+    const folha = UI.abrir({
+      titulo: 'Mudar de dia',
+      corpo: `<form class="form" novalidate>
+        ${UI.campo('Nova data', `<input type="date" name="data" value="${data}" required>`)}
+        <div class="botoes"><span class="cresce"></span>
+          <button type="button" class="btn" data-acao="cancelar">Cancelar</button>
+          <button type="submit" class="btn prim">Mover</button>
+        </div></form>`,
+    });
+    const form = $('form', folha);
+    form.addEventListener('click', (e) => { if (e.target.closest('[data-acao="cancelar"]')) UI.fechar(); });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const nova = form.data.value;
+      if (!Datas.valida(nova)) return UI.toast('Escolha uma data válida.');
+      await UI.fechar();
+      this.mover(id, data, nova);
+    });
+  },
+
+  /* Move a ocorrência de "de" para "para". Repetidos: pergunta se é só esta vez ou a série toda. */
+  async mover(id, de, para) {
+    const ev = Store.evento(id);
+    if (!ev || de === para) return;
+    let modo = 'serie';
+    if (ev.recorrencia !== 'nao') {
+      modo = await UI.escolher({
+        titulo: 'Mudar qual?',
+        mensagem: `“${esc(ev.titulo)}” se repete.`,
+        opcoes: [
+          { id: 'uma', rotulo: `Só a de ${Datas.br(de)}`, estilo: 'prim' },
+          { id: 'serie', rotulo: 'Toda a série' },
+        ],
+      });
+      if (!modo) return;
+    }
+    let mostrado;
+    if (modo === 'uma') {
+      /* Tira esta data da série e cria um compromisso avulso no dia novo. */
+      const feito = ev.feitos.includes(de);
+      Agenda.excluirOcorrencia(ev.id, de);
+      mostrado = { ...ev, id: uid(), data: para, recorrencia: 'nao', dias: [], ate: '', duracao: 1, feitos: feito ? [para] : [], excecoes: [] };
+      if (!Store.gravar('eventos', mostrado)) return;
+    } else {
+      const delta = Datas.diff(de, para);
+      const andar = (d) => Datas.somar(d, delta);
+      mostrado = {
+        ...ev, data: andar(ev.data), feitos: ev.feitos.map(andar), excecoes: ev.excecoes.map(andar),
+        dias: (ev.dias || []).map((n) => (((n + delta) % 7) + 7) % 7).sort(), ate: ev.ate ? andar(ev.ate) : '',
+      };
+      if (!Store.gravar('eventos', mostrado)) return;
+    }
+    const desligou = AgendaUI.mostrar(mostrado);
+    if (ui.modo === 'mes') { ui.mesRef = para.slice(0, 8) + '01'; ui.diaSel = para; }
+    if (ui.modo === 'semana') ui.semanaRef = para;
+    AgendaUI.render();
+    if (navigator.vibrate) navigator.vibrate(12);
+    UI.toast(`Movido para ${Datas.curto(para).toLowerCase()}${desligou ? ' · filtros desligados' : ''}`);
   },
 };

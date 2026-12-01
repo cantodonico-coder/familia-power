@@ -1,7 +1,7 @@
 'use strict';
 
 /* Suba a versão ao publicar mudanças no app. */
-const VERSAO = 'familia-v19';
+const VERSAO = 'familia-v20';
 const CACHE_OCR = 'familia-ocr-v1';
 
 const ARQUIVOS = [

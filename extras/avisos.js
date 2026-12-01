@@ -28,11 +28,24 @@ const somar = (s, n) => { const d = parse(s); d.setUTCDate(d.getUTCDate() + n); 
 const minutos = (hm) => { const [h, m] = hm.split(':').map(Number); return h * 60 + m; };
 const reais = (c) => new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(c / 100);
 
+/* Período: o compromisso vale por N dias seguidos a partir de cada início. */
 function ocorreEm(ev, data) {
-  if (data < ev.data || (ev.excecoes || []).includes(data)) return false;
+  if ((ev.excecoes || []).includes(data)) return false;
+  const dur = ev.duracao > 1 ? ev.duracao : 1;
+  for (let k = 0; k < dur; k++) {
+    const d = new Date(parse(data).getTime() - k * 86400000).toISOString().slice(0, 10);
+    if (comecaEm(ev, d)) return true;
+  }
+  return false;
+}
+
+function comecaEm(ev, data) {
+  if (data < ev.data) return false;
   const r = ev.recorrencia || 'nao';
   if (r === 'nao') return data === ev.data;
+  if (ev.ate && data > ev.ate) return false; /* repetir até */
   if (r === 'diaria') return true;
+  if (r === 'semanal' && ev.dias && ev.dias.length) return ev.dias.includes(parse(data).getUTCDay());
   if (r === 'semanal') return Math.round((parse(data) - parse(ev.data)) / 864e5) % 7 === 0;
   const b = parse(ev.data), d = parse(data);
   if (r === 'mensal') return d.getUTCDate() === b.getUTCDate();

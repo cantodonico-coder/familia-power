@@ -835,3 +835,10 @@ html.bloqueado body > :not(#tela-bloqueio):not(.aurora) { visibility: hidden; }
   .aurora i { translate: none; }
   .cal-dia.acesa:not(.fora) { transform: none; }
 }
+
+/* Segurar o compromisso abre o menu rápido: sem seleção de texto nem menu do sistema */
+.ev { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+.dias-sem { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.dias-sem .chip { min-width: 42px; justify-content: center; }
+.outras-linha { display: flex; gap: 8px; margin-top: 6px; }
+.outras-linha input { flex: 1; min-width: 0; }

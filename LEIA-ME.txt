@@ -60,4 +60,11 @@ VERSÃO 1.16
 
 VERSÃO 1.17
 - Novo compromisso: "Toda semana" com vários dias (ex.: seg, qua, sex),
-  "Repetir até" (atalhos 4/8/12 semanas) e "Mais dias" (datas avulsas extras).
+  "Repetir até" (data final) e "Também em outras datas" (cria um
+  compromisso igual em cada data escolhida).
+- "Dura quantos dias": período de dias seguidos. Ex.: Todo mês + Dura 4 dias
+  = do dia 10 ao 13 de todo mês, num cadastro só.
+- Segurar o compromisso (ou botão direito no PC): passar para o dia seguinte,
+  mudar de dia, editar ou excluir. Nos repetidos pergunta: só esta ou a série.
+- Ao salvar algo que um filtro esconderia, os filtros são desligados.
+- Sincronização mais firme entre os celulares.
